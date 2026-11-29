@@ -1,6 +1,6 @@
 import Joi from "joi";
-import { idGen, stringStandard, textLong, dateGen, booleanGen, parcial } from "./common.schema.js";
-import { OFICIOS, OFICIOS_SERVICIO, CONDICIONES_ANCIANO, ESTADOS_OFICIAL } from "../models/oficial.model.js";
+import { idGen, stringStandard, textLong, dateGen, parcial } from "./common.schema.js";
+import { OFICIOS, CONDICIONES_ANCIANO, ESTADOS_OFICIAL } from "../models/oficial.model.js";
 
 const campos = {
   miembro: idGen.required(),
@@ -8,7 +8,6 @@ const campos = {
   fecha_ordenacion: dateGen.optional(),
   fecha_inicio: dateGen.required(),
   fecha_fin: dateGen.min(Joi.ref("fecha_inicio")).optional().allow(null),
-  integra_consistorio: booleanGen.optional(),
   estado: Joi.string().valid(...ESTADOS_OFICIAL).optional(),
   acta_consistorio: stringStandard.max(60).optional().allow(""),
   observacion: textLong.optional().allow(""),
@@ -16,11 +15,6 @@ const campos = {
 
 export const createOficialSchema = Joi.object({
   ...campos,
-  // Solo pastores, ancianos y diáconos pueden integrar el consistorio
-  integra_consistorio: booleanGen.when("oficio", {
-    is: Joi.valid(...OFICIOS_SERVICIO),
-    then: Joi.valid(false).messages({ "any.only": "Solo pastores, ancianos y diáconos integran el consistorio" }),
-  }),
   // Ancianos: ordenado o a prueba (obligatorio). Pastores y diáconos: no aplica.
   condicion: Joi.string()
     .valid(...CONDICIONES_ANCIANO)
@@ -42,6 +36,5 @@ export const listarOficialSchema = Joi.object({
   oficio: Joi.string().valid(...OFICIOS).optional(),
   estado: Joi.string().valid(...ESTADOS_OFICIAL).optional(),
   condicion: Joi.string().valid(...CONDICIONES_ANCIANO).optional(),
-  consistorio: booleanGen.optional(),
   miembro: idGen.optional(),
 });

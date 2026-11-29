@@ -148,12 +148,6 @@ describe("Roles y permisos", () => {
 });
 
 async function nuevoMiembro(api, datos, nombre) {
-  const miembro = await api.esperar(
-    201,
-    "POST",
-    "/miembro",
-    { state: datos.estado._id, person: { name: nombre, surname: "Test" } },
-    api.tokenAdmin,
-  );
+  const miembro = await api.crearMiembro({ name: nombre, surname: "Test" }, { state: datos.estado._id });
   return { miembro };
 }

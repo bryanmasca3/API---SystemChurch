@@ -1,6 +1,6 @@
 import Joi from "joi";
 import { idGen, stringStandard, dateGen, paginacion, parcial } from "./common.schema.js";
-import { GRADOS_INSTRUCCION } from "../models/persona.model.js";
+import { GRADOS_INSTRUCCION, CONDICIONES } from "../models/persona.model.js";
 
 export const createPersonaSchema = Joi.object({
   name: stringStandard.required(),
@@ -37,12 +37,38 @@ export const createPersonaSchema = Joi.object({
   ocupacion: stringStandard.optional().allow(""),
   idiomas: Joi.array().items(stringStandard.max(40)).max(10).optional(),
   capacidades: Joi.array().items(stringStandard.max(60)).max(20).optional(),
-  dones: Joi.array().items(idGen).unique().max(15).optional(),
+  // Una persona nueva nunca es miembro todavía: los dones se registran después (ver abajo)
+  dones: Joi.any()
+    .forbidden()
+    .messages({ "any.unknown": "Los dones solo se registran para miembros: edita la ficha cuando ya sea miembro" }),
 });
 
-export const updatePersonaSchema = parcial(createPersonaSchema);
+// Los dones espirituales son solo de miembros: se registran al editar la ficha de un miembro
+const dones = Joi.array().items(idGen).unique().max(15);
+
+// La condición no se edita aquí: adherente con /persona/:id/adherente; miembro al crear su registro
+const condicionNoEditable = Joi.any()
+  .forbidden()
+  .messages({
+    "any.unknown":
+      "La condición no se edita directamente: usa POST /persona/:id/adherente o registra al miembro (POST /miembro)",
+  });
+
+export const updatePersonaSchema = parcial(createPersonaSchema).keys({
+  dones: dones.optional(),
+  condicion: condicionNoEditable,
+  adhesion: condicionNoEditable,
+});
+
+export const hacerAdherenteSchema = Joi.object({
+  fecha: dateGen.max("now").required(),
+  // Miembro que lo invitó (opcional)
+  invitado_por: idGen.optional(),
+  observacion: Joi.string().trim().max(5000).optional().allow(""),
+});
 
 export const listarPersonaSchema = Joi.object({
+  condicion: Joi.string().valid(...CONDICIONES).optional(),
   buscar: Joi.string().trim().max(100).optional(),
   don: idGen.optional(),
   capacidad: Joi.string().trim().max(60).optional(),

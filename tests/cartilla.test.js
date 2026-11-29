@@ -18,7 +18,7 @@ describe("Cartilla administrativa", () => {
   let api, t, activo, depNinos;
   const persona = (name, surname, extra = {}) => ({ name, surname, ...extra });
   const miembro = (name, dob) =>
-    api.esperar(201, "POST", "/miembro", { state: activo._id, person: persona(name, "Cartilla", dob ? { dob } : {}) }, t);
+    api.crearMiembro(persona(name, "Cartilla", dob ? { dob } : {}), { state: activo._id }, t);
 
   before(async () => {
     api = await iniciarServidor();
@@ -30,9 +30,12 @@ describe("Cartilla administrativa", () => {
 
   describe("Acta de dedicación de niños", () => {
     it("registra al niño y lo suma como hijo a una familia nueva con sus padres", async () => {
+      const registrar = async (datos) => (await api.esperar(201, "POST", "/persona", datos, t))._id;
+      // El acta solo usa personas ya registradas
+      await api.esperar(400, "POST", "/actas/dedicacion", { nino: persona("Nuevo", "X"), padres: [persona("P", "X")], fecha: "2025-06-01", oficiante: "P" }, t);
       const acta = await api.esperar(201, "POST", "/actas/dedicacion", {
-        nino: persona("Mateo", "Quispe Rojas", { dob: "2025-01-15" }),
-        padres: [persona("Jorge", "Quispe"), persona("Elena", "Rojas")],
+        nino: await registrar(persona("Mateo", "Quispe Rojas", { dob: "2025-01-15" })),
+        padres: [await registrar(persona("Jorge", "Quispe")), await registrar(persona("Elena", "Rojas"))],
         fecha: "2025-06-01",
         oficiante: "Pastor Juan Rivas",
       }, t);
@@ -47,7 +50,7 @@ describe("Cartilla administrativa", () => {
       await api.esperar(400, "POST", "/actas/dedicacion", { nino: acta.nino._id, padres: [acta.nino._id], fecha: "2025-06-02", oficiante: "P" }, t);
 
       // Segundo hijo: se suma a la familia existente
-      const hermano = await api.esperar(201, "POST", "/actas/dedicacion", { nino: persona("Lucas", "Quispe"), padres: [acta.padres[0]._id, acta.padres[1]._id], fecha: "2025-07-01", oficiante: "P" }, t);
+      const hermano = await api.esperar(201, "POST", "/actas/dedicacion", { nino: await registrar(persona("Lucas", "Quispe")), padres: [acta.padres[0]._id, acta.padres[1]._id], fecha: "2025-07-01", oficiante: "P" }, t);
       assert.equal(hermano.numero, 2);
       assert.equal(String(hermano.familia._id), String(acta.familia._id));
     });
@@ -142,8 +145,7 @@ describe("Cartilla administrativa", () => {
 
   describe("Padrón y crecimiento", () => {
     it("padrón numerado por apellido con forma de ingreso", async () => {
-      await api.esperar(201, "POST", "/miembro", {
-        person: persona("Ana", "Aguilar", { doi: "40123456" }),
+      await api.crearMiembro(persona("Ana", "Aguilar", { doi: "40123456" }), {
         ingreso: { tipo: "traslado_recibido", fecha: "2024-01-10", iglesia: "IEP Cayma" },
       }, t);
       const p = await api.esperar(200, "GET", "/membresia/padron", null, t);
@@ -195,9 +197,15 @@ describe("Cartilla administrativa", () => {
     it("registra, filtra y resume", async () => {
       const ensenanza = await api.esperar(201, "POST", "/catalogo/don", { description: "ENSEÑANZA" }, t);
       const musica = await api.esperar(201, "POST", "/catalogo/don", { description: "MÚSICA" }, t);
-      await api.esperar(201, "POST", "/persona", persona("Carla", "Dones", { dones: [ensenanza._id, musica._id], capacidades: ["guitarra", "cocina"], profesion: "Profesora", grado_instruccion: "universitario", idiomas: ["quechua"] }), t);
-      await api.esperar(201, "POST", "/persona", persona("Raúl", "Dones", { dones: [musica._id], capacidades: ["Guitarra"], profesion: "Ingeniero" }), t);
-      await api.esperar(400, "POST", "/persona", persona("X", "Y", { dones: ["507f1f77bcf86cd799439011"] }), t);
+      // Los dones solo se registran para miembros (no al crear la persona ni si no es miembro)
+      await api.esperar(400, "POST", "/persona", persona("X", "Y", { dones: [musica._id] }), t);
+      const solo = await api.esperar(201, "POST", "/persona", persona("Sin", "Dones"), t);
+      await api.esperar(400, "PUT", `/persona/${solo._id}`, { dones: [musica._id] }, t);
+      const carla = await api.crearMiembro(persona("Carla", "Dones", { capacidades: ["guitarra", "cocina"], profesion: "Profesora", grado_instruccion: "universitario", idiomas: ["quechua"] }), { state: activo._id }, t);
+      const raul = await api.crearMiembro(persona("Raúl", "Dones", { capacidades: ["Guitarra"], profesion: "Ingeniero" }), { state: activo._id }, t);
+      await api.esperar(200, "PUT", `/persona/${carla.person._id}`, { dones: [ensenanza._id, musica._id] }, t);
+      await api.esperar(200, "PUT", `/persona/${raul.person._id}`, { dones: [musica._id] }, t);
+      await api.esperar(400, "PUT", `/persona/${raul.person._id}`, { dones: ["507f1f77bcf86cd799439011"] }, t);
       await api.esperar(400, "POST", "/persona", persona("X", "Y", { grado_instruccion: "doctorado-honoris" }), t);
 
       assert.equal((await api.esperar(200, "GET", `/persona?don=${musica._id}`, null, t)).meta.total, 2);
@@ -213,14 +221,14 @@ describe("Cartilla administrativa", () => {
   });
 
   describe("Misioneros, predicadores, evangelistas y maestros", () => {
-    it("se registran como servicio y no integran el consistorio", async () => {
+    it("se registran como oficios de servicio; un miembro puede tener varios", async () => {
       const mb = await miembro("Misionero", hace(40));
-      await api.esperar(400, "POST", "/oficial", { miembro: mb._id, oficio: "misionero", fecha_inicio: "2024-01-01", integra_consistorio: true }, t);
       await api.esperar(201, "POST", "/oficial", { miembro: mb._id, oficio: "misionero", fecha_inicio: "2024-01-01" }, t);
       await api.esperar(201, "POST", "/oficial", { miembro: mb._id, oficio: "predicador", fecha_inicio: "2024-01-01" }, t);
-      const c = await api.esperar(200, "GET", "/oficial/consistorio", null, t);
-      assert.deepEqual(c.servicio.map((o) => o.oficio), ["misionero", "predicador"]);
-      assert.equal(c.consistorio.length, 0);
+      const c = await api.esperar(200, "GET", "/oficial/composicion", null, t);
+      assert.deepEqual(c.oficiales.map((o) => o.oficio), ["misionero", "predicador"]);
+      assert.deepEqual(c.por_miembro[0].oficios, ["misionero", "predicador"]);
+      assert.equal(c.consistorio.integrantes.length, 0);
     });
   });
 

@@ -82,13 +82,19 @@ export async function iniciarServidor() {
     return { usuario, token: await login(correo, "clave123") };
   };
 
+  /** Registra la persona (POST /persona) y luego al miembro (POST /miembro) con su id. */
+  const crearMiembro = async (persona, datosMiembro, token = tokenAdmin) => {
+    const p = await esperar(201, "POST", "/persona", persona, token);
+    return esperar(201, "POST", "/miembro", { ...datosMiembro, person: p._id }, token);
+  };
+
   const cerrar = async () => {
     await new Promise((resolve) => server.close(resolve));
     await disconnectDB();
     await replSet.stop();
   };
 
-  return { req, esperar, login, crearUsuario, tokenAdmin, cerrar, uri, base, mongoose };
+  return { req, esperar, login, crearUsuario, crearMiembro, tokenAdmin, cerrar, uri, base, mongoose };
 }
 
 /** Datos mínimos reutilizables: catálogos, un miembro y un departamento. */
@@ -96,13 +102,7 @@ export async function sembrarBasico(api) {
   const { esperar, tokenAdmin: t } = api;
   const estado = await esperar(201, "POST", "/catalogo/estado", { description: "Activo" }, t);
   const genero = await esperar(201, "POST", "/catalogo/genero", { description: "Masculino" }, t);
-  const miembro = await esperar(
-    201,
-    "POST",
-    "/miembro",
-    { state: estado._id, person: { name: "Juan", surname: "Pérez", gender: genero._id } },
-    t,
-  );
+  const miembro = await api.crearMiembro({ name: "Juan", surname: "Pérez", gender: genero._id }, { state: estado._id }, t);
   const departamento = await esperar(201, "POST", "/departamento", { description: "Jóvenes" }, t);
   return { estado, genero, miembro, departamento };
 }

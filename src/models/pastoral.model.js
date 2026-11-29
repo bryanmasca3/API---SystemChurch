@@ -111,46 +111,6 @@ const peticionSchema = new Schema(
 );
 peticionSchema.index({ estado: 1, fecha: -1 });
 
-// ---------------------------------------------------------------------------
-// Seguimiento de nuevos en proceso de evangelismo y discipulado
-export const ETAPAS_SEGUIMIENTO = Object.freeze([
-  "contacto", // primer contacto (evangelismo, invitación)
-  "visitante", // asiste a los cultos
-  "en_discipulado", // recibe discipulado
-  "preparacion_bautismo",
-  "integrado", // bautizado / recibido como miembro
-  "sin_seguimiento", // dejó de asistir o no desea continuar
-]);
-export const ORIGENES = Object.freeze(["invitacion", "evangelismo", "visita_espontanea", "redes_sociales", "otro"]);
-
-const seguimientoSchema = new Schema(
-  {
-    persona: { ...ref(MODELOS.PERSONA), required: true, unique: true },
-    etapa: { type: String, enum: ETAPAS_SEGUIMIENTO, required: true },
-    origen: { type: String, enum: ORIGENES, default: "otro" },
-    fecha_inicio: { type: Date, required: true },
-    invitado_por: ref(MODELOS.MIEMBRO),
-    discipulador: ref(MODELOS.MIEMBRO),
-    observacion: { type: String },
-    // Bitácora del proceso: sesiones de discipulado, cambios de etapa y notas
-    avances: [
-      {
-        fecha: { type: Date, required: true },
-        tipo: { type: String, enum: ["sesion", "cambio_etapa", "nota"], required: true },
-        etapa: { type: String, enum: ETAPAS_SEGUIMIENTO },
-        tema: { type: String },
-        observacion: { type: String },
-        registrado_por: ref(MODELOS.USUARIO),
-      },
-    ],
-    registrado_por: ref(MODELOS.USUARIO),
-  },
-  opciones,
-);
-seguimientoSchema.index({ etapa: 1 });
-seguimientoSchema.index({ discipulador: 1 });
-
 export const VisitaModel = model(MODELOS.VISITA, visitaSchema, COLECCIONES[MODELOS.VISITA]);
 export const CasoDiaconiaModel = model(MODELOS.CASO_DIACONIA, casoSchema, COLECCIONES[MODELOS.CASO_DIACONIA]);
 export const PeticionOracionModel = model(MODELOS.PETICION_ORACION, peticionSchema, COLECCIONES[MODELOS.PETICION_ORACION]);
-export const SeguimientoModel = model(MODELOS.SEGUIMIENTO, seguimientoSchema, COLECCIONES[MODELOS.SEGUIMIENTO]);

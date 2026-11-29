@@ -46,6 +46,7 @@ El resto está documentado en [.env.example](.env.example).
 | `npm run migrar` | Simula la migración del modelo de datos del 2026-11-24. Agrega `-- --aplicar` para escribir. Ya aplicada en producción. |
 | `npm run cargar:datos` | Catálogos (cargos, tipos de reunión, dones, categorías de inventario y finanzas), servicios dominicales y fondos. Solo crea lo que falta. Ya aplicado en producción. |
 | `npm run migrar:historial` | Crea el evento inicial del historial para los miembros que no tienen. Ya aplicada en producción. |
+| `npm run migrar:condicion` | Asigna la condición (persona / adherente / miembro) a cada persona. Ya aplicada en producción. |
 
 Los scripts de datos son **idempotentes**: ejecutarlos dos veces no duplica nada.
 
@@ -90,6 +91,19 @@ Reportes: `GET /finanzas/reportes/mensual?periodo=2024-03` (informe al consistor
 `/anual?anio=2024` (mes a mes) y `/diezmos?anio=2024[&miembro=id]` (constancias; solo
 administrador, pastor y tesorero).
 
+## Personas, adherentes y miembros
+
+La **persona** es la ficha base de todo ser humano en el sistema. Su `condicion` indica su vínculo con la
+iglesia y es **excluyente** (nunca adherente y miembro a la vez):
+
+| Condición | Significado | Cómo se asigna |
+|---|---|---|
+| `persona` *(por defecto)* | Solo la ficha: niños, apoderados, visitantes, contactos | Al registrarla, desde cualquier módulo |
+| `adherente` | Se congrega sin ser miembro | **A mano** (decisión pastoral): `POST /persona/:id/adherente` con fecha y quién lo invitó. `DELETE` lo devuelve a persona |
+| `miembro` | Tiene registro de miembro | **Automática** al registrar su bautismo o `POST /miembro`. Si se elimina ese registro, vuelve a adherente (si lo fue) o a persona |
+
+`GET /persona?condicion=adherente` lista los adherentes. La condición no se puede editar con `PUT /persona`.
+
 ## Registro eclesiástico
 
 | Módulo | Ruta | Reglas |
@@ -99,7 +113,8 @@ administrador, pastor y tesorero).
 | **Actas de bautismo** | `/actas/bautismo` | Solo adultos. Si la persona no es miembro, la admite como ACTIVO. |
 | **Actas de matrimonio** | `/actas/matrimonio` | Enlaza a los contrayentes como cónyuges en una familia. |
 | **Actas de disciplina** | `/actas/disciplina` | 🔒 Solo pastor y administrador. Amonestación (sin cambio de estado), suspensión de la Santa Cena (DISCIPLINADO) o exclusión (EXCLUIDO); `/restaurar` devuelve el estado previo. La bitácora no guarda el motivo. |
-| **Oficiales** | `/oficial` | Pastores, ancianos (ordenados o a prueba) y diáconos, por periodos. `integra_consistorio` indica quién compone el consistorio. `/oficial/consistorio` da la composición actual. |
+| **Oficiales** | `/oficial` | Pastores, ancianos (ordenados o a prueba), diáconos y oficios de servicio, por periodos. Un miembro puede tener varios oficios a la vez. `GET /oficial/composicion` da la composición eclesial: consistorio, oficiales en funciones, oficios por miembro y departamentos. |
+| **Consistorio** | `/departamento/:id/integrantes` | Es el departamento marcado `es_consistorio` (solo uno). Sus integrantes se agregan y renuevan a mano, como en cualquier departamento; al agregarlos deben ser pastor o anciano. |
 
 - Las actas llevan **número correlativo por tipo** y **no se borran**: se anulan con motivo.
 - Los estados que falten (TRASLADADO, FALLECIDO, EXCLUIDO) se crean solos en el catálogo.
@@ -128,9 +143,8 @@ departamento. Todos pueden consultar el calendario.
 | **Visitas pastorales** | `/pastoral/visitas` | Pastor, administrador, ancianos | A una persona y/o familia; motivo, notas, acuerdos y próxima visita (`?proximas=true` = agenda). Las marcadas `solo_pastor` no las ven ni los ancianos. |
 | **Necesitados y enfermos** | `/pastoral/casos` | + diáconos | Tipo, prioridad y responsable. Ayudas (víveres, medicinas, económica…) en `/:id/ayudas`; una ayuda económica se enlaza al egreso que registró el tesorero. Cerrar exige motivo. |
 | **Peticiones de oración** | `/pastoral/oracion` | Todos | Las `confidencial` solo las ven pastor, administrador, ancianos y su autor. Al marcarla `respondida` se guarda el testimonio. |
-| **Seguimiento de nuevos** | `/pastoral/seguimiento` | Pastor, administrador, secretario, ancianos, evangelistas, misioneros, maestros | Etapas contacto → visitante → en_discipulado → preparacion_bautismo → integrado. Sesiones y cambios en `/:id/avances`. Al registrar su acta de bautismo pasa solo a **integrado**. |
 | **Alertas de inasistencia** | `GET /pastoral/alertas` | Pastor, administrador, ancianos | Miembros activos que faltaron a los últimos 4 domingos con culto (`?domingos=`), con última asistencia, última visita y si tienen un caso abierto. |
-| **Tablero** | `GET /pastoral/resumen` | Pastor, administrador, ancianos | Visitas del mes, próximas visitas, casos por prioridad, peticiones activas, nuevos por etapa y alertas. |
+| **Tablero** | `GET /pastoral/resumen` | Pastor, administrador, ancianos | Visitas del mes, próximas visitas, casos por prioridad, peticiones activas y alertas. |
 
 ## Cartilla de visita presbiteral
 
@@ -144,7 +158,7 @@ Correspondencia entre los registros exigidos por la cartilla administrativa y la
 | Asistencia a Asambleas (con quórum) | `/asamblea/:id/asistentes` |
 | Asistencia a reuniones del Consistorio | `/reunion` (departamento CONSISTORIO) + `/reunion/:id/asistentes` |
 | Libro de Caja / Cuaderno de movimiento económico | `/finanzas` (un fondo por departamento) |
-| Ministros y Ancianos (ordenados o en prueba) · Misioneros, Predicadores, Evangelistas, Maestros | `/oficial` · `GET /oficial/consistorio` |
+| Ministros y Ancianos (ordenados o en prueba) · Misioneros, Predicadores, Evangelistas, Maestros | `/oficial` · `GET /oficial/composicion` |
 | Líderes · Maestros de niños, adolescentes y jóvenes · Relación de Damas | `/departamento/:id/integrantes` (con cargo) |
 | Registro de Niños, Adolescentes, Relación de jóvenes | `/departamento/:id/inscritos` (miembros o no, con apoderado) |
 | Monitoreo de Crecimiento – Decrecimiento | `GET /membresia/crecimiento` |
@@ -154,7 +168,6 @@ Correspondencia entre los registros exigidos por la cartilla administrativa y la
 | Dones, Capacidades y Profesiones | Campos de `/persona` · `GET /persona/dones` · `/catalogo/don` |
 | Necesitados y Enfermos | `/pastoral/casos` (+ ayudas, enlazables a egresos de finanzas) |
 | Registro de Atención o Visitas pastorales | `/pastoral/visitas` |
-| Registro de Nuevos en proceso de Evangelismo y Discipulado | `/pastoral/seguimiento` |
 
 **Miembro hábil** (por defecto; configurable por asamblea o con `HABILES_*` en `.env`): estado ACTIVO, sin
 disciplina vigente, 18 años o más (sin fecha de nacimiento = no hábil, "por verificar"), asistencia ≥ 50% de

@@ -65,12 +65,6 @@ describe("Autenticación y errores generales", () => {
 
 async function crearMiembro(api) {
   const estado = await api.esperar(201, "POST", "/catalogo/estado", { description: "Activo" }, api.tokenAdmin);
-  const miembro = await api.esperar(
-    201,
-    "POST",
-    "/miembro",
-    { state: estado._id, person: { name: "Ana", surname: "Ríos" } },
-    api.tokenAdmin,
-  );
+  const miembro = await api.crearMiembro({ name: "Ana", surname: "Ríos" }, { state: estado._id });
   return { miembro };
 }

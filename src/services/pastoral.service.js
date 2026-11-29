@@ -1,6 +1,6 @@
 /**
  * Pastoral: visitas, necesitados y enfermos (diaconado), peticiones de oración,
- * seguimiento de nuevos (evangelismo y discipulado) y alertas de inasistencia.
+ * y alertas de inasistencia.
  *
  * Confidencialidad:
  *  - Visitas "solo_pastor": solo rol pastor/administrador (ni los ancianos).
@@ -12,7 +12,6 @@ import {
   VisitaModel,
   CasoDiaconiaModel,
   PeticionOracionModel,
-  SeguimientoModel,
 } from "../models/pastoral.model.js";
 import { PersonaModel } from "../models/persona.model.js";
 import { MiembroModel } from "../models/miembro.model.js";
@@ -22,7 +21,7 @@ import { ServicioModel } from "../models/servicio.model.js";
 import { SesionServicioModel } from "../models/sesionServicio.model.js";
 import { AsistenciaModel } from "../models/asistencia.model.js";
 import { ROLES, esPastoral } from "../config/permisos.js";
-import { construirFiltroFechas, regexBusqueda } from "./filtros.js";
+import { construirFiltroFechas } from "./filtros.js";
 import { diaDe, periodoDe, periodoActual } from "../libs/fechas.js";
 import { estadoPorNombre } from "./membresia.service.js";
 import PersonaService from "./persona.service.js";
@@ -276,85 +275,6 @@ export class PeticionService extends BaseService {
 }
 
 // ---------------------------------------------------------------------------
-const ETAPAS_CERRADAS = ["integrado", "sin_seguimiento"];
-
-export class SeguimientoService extends BaseService {
-  constructor() {
-    super(SeguimientoModel, {
-      nombre: "Seguimiento de nuevo",
-      orden: { fecha_inicio: -1 },
-      paginado: true,
-      populate: [
-        { path: "persona", ...POP_PERSONA },
-        POP_MIEMBRO("invitado_por"),
-        POP_MIEMBRO("discipulador"),
-        { path: "avances.registrado_por", select: "nombre" },
-      ],
-      referencias: [
-        { campo: "invitado_por", model: MiembroModel, nombre: "miembro que invitó" },
-        { campo: "discipulador", model: MiembroModel, nombre: "discipulador" },
-      ],
-    });
-  }
-
-  construirFiltro({ etapa, discipulador, activos, buscar } = {}) {
-    return {
-      ...(etapa && { etapa }),
-      ...(activos && { etapa: { $nin: ETAPAS_CERRADAS } }),
-      ...(discipulador && { discipulador }),
-      ...(buscar && { observacion: regexBusqueda(buscar) }),
-    };
-  }
-
-  async crear({ persona, ...data }, usuario) {
-    const personaId = await resolverPersona(persona);
-    if (await SeguimientoModel.exists({ persona: personaId })) {
-      throw Boom.conflict("Esta persona ya tiene un seguimiento: registra un avance en el existente");
-    }
-    const miembro = await MiembroModel.findOne({ person: personaId }).populate("state", "description").lean();
-    if (miembro?.state?.description?.toUpperCase() === "ACTIVO") {
-      throw Boom.conflict("Esta persona ya es miembro activo");
-    }
-    const etapa = data.etapa ?? "contacto";
-    return super.crear({
-      ...data,
-      persona: personaId,
-      etapa,
-      registrado_por: usuario.sub,
-      avances: [{ fecha: data.fecha_inicio, tipo: "cambio_etapa", etapa, observacion: "Inicio del seguimiento", registrado_por: usuario.sub }],
-    });
-  }
-
-  /** Sesión de discipulado, nota o cambio de etapa. */
-  async registrarAvance(id, avance, usuario) {
-    const s = await SeguimientoModel.findById(id);
-    if (!s) throw this.noEncontrado();
-    if (avance.tipo === "cambio_etapa") {
-      if (avance.etapa === s.etapa) throw Boom.badRequest(`Ya está en la etapa "${s.etapa}"`);
-      s.etapa = avance.etapa;
-    }
-    s.avances.push({ ...avance, registrado_por: usuario.sub });
-    await s.save();
-    await registrarEnBitacora({
-      accion: "actualizar",
-      recurso: this.nombre,
-      documento: s._id,
-      resumen: avance.tipo === "cambio_etapa" ? `Etapa: ${avance.etapa}` : `Avance: ${avance.tipo}`,
-    });
-    return this.obtener(id);
-  }
-}
-
-/** Al bautizar a alguien que estaba en seguimiento, pasa a "integrado" (lo llama el acta de bautismo). */
-export async function marcarIntegradoPorBautismo(personaId, numeroActa, fecha) {
-  const s = await SeguimientoModel.findOne({ persona: personaId, etapa: { $ne: "integrado" } });
-  if (!s) return;
-  s.etapa = "integrado";
-  s.avances.push({ fecha, tipo: "cambio_etapa", etapa: "integrado", observacion: `Bautizado (acta N.º ${numeroActa})` });
-  await s.save();
-}
-
-// ---------------------------------------------------------------------------
 /**
  * Alertas de inasistencia: miembros ACTIVOS que no asistieron a ninguno de los últimos
  * N domingos con culto registrado. Incluye su última asistencia, la última visita y si tiene
@@ -436,7 +356,7 @@ export async function resumenPastoral(usuario) {
   const en7dias = new Date(hoy.getTime() + 7 * 24 * 3600 * 1000);
   const visible = esPastorORol(usuario) ? {} : { solo_pastor: { $ne: true } };
 
-  const [visitas, proximas, casos, peticiones, seguimiento, alertas] = await Promise.all([
+  const [visitas, proximas, casos, peticiones, alertas] = await Promise.all([
     VisitaModel.find(visible, { fecha: 1 }).lean(),
     VisitaModel.find({ ...visible, proxima_visita: { $gte: hoy, $lte: en7dias } })
       .populate("persona", "name surname")
@@ -448,7 +368,6 @@ export async function resumenPastoral(usuario) {
       { $group: { _id: "$prioridad", cantidad: { $sum: 1 } } },
     ]),
     PeticionOracionModel.countDocuments({ estado: "activa" }),
-    SeguimientoModel.aggregate([{ $group: { _id: "$etapa", cantidad: { $sum: 1 } } }]),
     alertasInasistencia(),
   ]);
 
@@ -462,7 +381,6 @@ export async function resumenPastoral(usuario) {
     })),
     casos_abiertos: Object.fromEntries(casos.map((c) => [c._id, c.cantidad])),
     peticiones_activas: peticiones,
-    nuevos_por_etapa: Object.fromEntries(seguimiento.map((s) => [s._id, s.cantidad])),
     alertas_inasistencia: alertas.total,
   };
 }

@@ -154,7 +154,6 @@ class MembresiaService extends BaseService {
       MiembroModel.find(estado ? { state: estado } : {})
         .populate("person", "name surname doi dob phone address")
         .populate("state", "description")
-        .populate("typemembership", "description")
         .lean(),
       // Primer evento de ingreso de cada miembro (o su registro en el sistema)
       EventoMembresiaModel.aggregate([
@@ -191,7 +190,6 @@ class MembresiaService extends BaseService {
           telefono: m.person?.phone ?? null,
           direccion: m.person?.address ?? null,
           estado: m.state?.description ?? null,
-          tipo_membresia: m.typemembership?.description ?? null,
           forma_ingreso: ingreso ? FORMA[ingreso.tipo] : null,
           fecha_ingreso: ingreso?.fecha ?? null,
           iglesia_procedencia: ingreso?.iglesia ?? null,

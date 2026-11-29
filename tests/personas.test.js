@@ -11,23 +11,28 @@ describe("Personas, miembros, adherentes y ubigeo", () => {
   });
   after(() => api.cerrar());
 
-  it("crea un miembro con persona nueva y la devuelve poblada", async () => {
-    const m = await api.esperar(201, "POST", "/miembro", {
-      state: datos.estado._id,
-      placeconvert: "Arequipa",
-      person: { name: "Rosa", surname: "Quispe", doi: "04512345", phone: "+51 963 211 646" },
-    }, t);
+  it("crea un miembro a partir de una persona registrada y la devuelve poblada", async () => {
+    const m = await api.crearMiembro(
+      { name: "Rosa", surname: "Quispe", doi: "04512345", phone: "+51 963 211 646" },
+      { state: datos.estado._id, placeconvert: "Arequipa" },
+      t,
+    );
     assert.equal(m.person.name, "Rosa");
     assert.equal(m.person.doi, "04512345"); // conserva el cero
     assert.equal(m.person.phone, "+51 963 211 646");
     assert.equal(m.state.description, "Activo");
   });
 
-  it("no deja persona huérfana si falla el miembro", async () => {
+  it("el miembro solo se crea con una persona ya registrada", async () => {
     const antes = (await api.esperar(200, "GET", "/persona", null, t)).meta.total;
-    await api.esperar(400, "POST", "/miembro", { state: "507f1f77bcf86cd799439011", person: { name: "X", surname: "Y" } }, t);
+    await api.esperar(400, "POST", "/miembro", { state: datos.estado._id, person: { name: "X", surname: "Y" } }, t);
+    await api.esperar(400, "POST", "/miembro", { state: datos.estado._id, person: "507f1f77bcf86cd799439011" }, t);
     const despues = (await api.esperar(200, "GET", "/persona", null, t)).meta.total;
     assert.equal(despues, antes);
+    // Si falla el miembro, la persona conserva su condición
+    const p = await api.esperar(201, "POST", "/persona", { name: "Falla", surname: "Estado" }, t);
+    await api.esperar(400, "POST", "/miembro", { state: "507f1f77bcf86cd799439011", person: p._id }, t);
+    assert.equal((await api.esperar(200, "GET", `/persona/${p._id}`, null, t)).condicion, "persona");
   });
 
   it("una persona solo puede ser miembro una vez y el DOI es único", async () => {
@@ -81,10 +86,58 @@ describe("Personas, miembros, adherentes y ubigeo", () => {
     await api.esperar(400, "GET", "/ubigeo/planeta", null, t);
   });
 
-  it("adherente con invitante y observación", async () => {
-    const a = await api.esperar(201, "POST", "/adherente", { code: "ADH-1", relation: datos.miembro._id, observacion: "Invitado" }, t);
-    assert.equal(a.observacion, "Invitado");
-    assert.equal(a.relation.person.name, "Juan");
-    await api.esperar(409, "POST", "/adherente", { code: "ADH-1" }, t);
+  describe("Condición: persona → adherente → miembro", () => {
+    const condicionDe = async (id) => (await api.esperar(200, "GET", `/persona/${id}`, null, t)).condicion;
+
+    it("toda persona nueva empieza como 'persona' y la condición no se edita a mano", async () => {
+      const p = await api.esperar(201, "POST", "/persona", { name: "Nueva", surname: "Ficha" }, t);
+      assert.equal(p.condicion, "persona");
+      const r = await api.req("PUT", `/persona/${p._id}`, { condicion: "miembro" }, t);
+      assert.equal(r.status, 400);
+      assert.match(r.body.message, /adherente/);
+      // Al crearla tampoco se acepta la condición
+      const conCondicion = await api.esperar(201, "POST", "/persona", { name: "X", surname: "Y", condicion: "miembro" }, t);
+      assert.equal(conCondicion.condicion, "persona");
+    });
+
+    it("pasar a adherente es una decisión manual, con quién lo invitó", async () => {
+      const p = await api.esperar(201, "POST", "/persona", { name: "Carlos", surname: "Adherente" }, t);
+      const a = await api.esperar(200, "POST", `/persona/${p._id}/adherente`, { fecha: "2025-03-01", invitado_por: datos.miembro._id, observacion: "Asiste cada domingo" }, t);
+      assert.equal(a.condicion, "adherente");
+      // Se devuelve poblado: el miembro que lo invitó, con su nombre
+      assert.equal(String(a.adhesion.invitado_por._id), String(datos.miembro._id));
+      assert.equal(a.adhesion.invitado_por.person.name, "Juan");
+      await api.esperar(409, "POST", `/persona/${p._id}/adherente`, { fecha: "2025-03-01" }, t);
+      await api.esperar(400, "POST", `/persona/${p._id}/adherente`, {}, t); // falta la fecha
+      const lista = await api.esperar(200, "GET", "/persona?condicion=adherente", null, t);
+      assert.ok(lista.data.every((x) => x.condicion === "adherente"));
+      assert.ok(lista.data.some((x) => String(x._id) === String(p._id)));
+      // El miembro que lo invitó no se puede eliminar
+      await api.esperar(409, "DELETE", `/miembro/${datos.miembro._id}`, null, t);
+    });
+
+    it("al hacerse miembro deja de ser adherente (nunca ambas cosas)", async () => {
+      const p = await api.esperar(201, "POST", "/persona", { name: "Luisa", surname: "Camino" }, t);
+      await api.esperar(200, "POST", `/persona/${p._id}/adherente`, { fecha: "2025-01-10" }, t);
+      const m = await api.esperar(201, "POST", "/miembro", { state: datos.estado._id, person: p._id }, t);
+      assert.equal(m.person.condicion, "miembro");
+      assert.equal(await condicionDe(p._id), "miembro");
+      await api.esperar(409, "POST", `/persona/${p._id}/adherente`, { fecha: "2025-02-01" }, t);
+      await api.esperar(409, "DELETE", `/persona/${p._id}/adherente`, null, t);
+
+      // Si se elimina el registro de miembro, vuelve a adherente (lo fue antes)
+      await api.esperar(204, "DELETE", `/miembro/${m._id}`, null, t);
+      assert.equal(await condicionDe(p._id), "adherente");
+      // ...y se puede devolver a persona
+      const vuelta = await api.esperar(200, "DELETE", `/persona/${p._id}/adherente`, null, t);
+      assert.equal(vuelta.condicion, "persona");
+    });
+
+    it("al registrarse como miembro queda 'miembro' y el bautismo lo mantiene", async () => {
+      const m = await api.crearMiembro({ name: "Directo", surname: "Miembro" }, { state: datos.estado._id }, t);
+      assert.equal(m.person.condicion, "miembro");
+      await api.esperar(201, "POST", "/actas/bautismo", { persona: m.person._id, fecha: "2025-04-01", oficiante: "Pastor" }, t);
+      assert.equal(await condicionDe(m.person._id), "miembro");
+    });
   });
 });

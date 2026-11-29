@@ -21,7 +21,6 @@ import { EventoMembresiaModel } from "../models/eventoMembresia.model.js";
 import { registrarEvento, estadoPorNombre } from "./membresia.service.js";
 import { construirFiltroFechas } from "./filtros.js";
 import { bitacoraCrear, registrarEnBitacora } from "./auditoria.js";
-import { marcarIntegradoPorBautismo } from "./pastoral.service.js";
 
 const transaccion = (fn) => mongoose.connection.transaction(fn);
 
@@ -35,12 +34,8 @@ export async function siguienteNumero(libro, session) {
   return c.secuencia;
 }
 
-/** `persona` puede ser un id existente o los datos de una persona nueva. */
+/** Verifica que la persona exista (las actas no crean personas). */
 async function resolverPersona(persona, session, etiqueta = "persona") {
-  if (persona && typeof persona === "object") {
-    const [creada] = await PersonaModel.create([persona], { session });
-    return creada._id;
-  }
   if (!(await PersonaModel.exists({ _id: persona }).session(session))) {
     throw Boom.badRequest(`No existe: ${etiqueta}`);
   }
@@ -82,27 +77,24 @@ export class BautismoService extends LibroService {
     return { ...this.construirFiltroBase(resto), ...(persona && { persona }) };
   }
 
-  /** Registra el bautismo y admite a la persona como miembro (o actualiza al miembro existente). */
+  /**
+   * Formaliza el bautismo de un MIEMBRO ya registrado: guarda fecha y lugar en el miembro y añade
+   * la admisión por bautismo a su historial (si es anterior al último evento, queda como histórico).
+   */
   async crear(data, usuarioId) {
     const id = await transaccion(async (session) => {
       const persona = await resolverPersona(data.persona, session);
       const previa = await ActaBautismoModel.findOne({ persona, anulada: false }, { numero: 1 }, { session }).lean();
       if (previa) throw Boom.conflict(`Esta persona ya tiene el acta de bautismo N.º ${previa.numero}`);
 
-      const numero = await siguienteNumero("bautismo", session);
-      let miembro = await MiembroModel.findOne({ person: persona }, null, { session });
-      const esNuevo = !miembro;
-      if (esNuevo) {
-        const activo = await estadoPorNombre("ACTIVO", session);
-        [miembro] = await MiembroModel.create(
-          [{ person: persona, state: activo._id, datebaptism: data.fecha, placebaptism: data.lugar }],
-          { session },
-        );
-      } else {
-        miembro.datebaptism = data.fecha;
-        miembro.placebaptism = data.lugar;
-        await miembro.save({ session });
+      const miembro = await MiembroModel.findOne({ person: persona }, null, { session });
+      if (!miembro) {
+        throw Boom.badRequest("La persona no es miembro: regístrala primero en Miembros (POST /miembro)");
       }
+      const numero = await siguienteNumero("bautismo", session);
+      miembro.datebaptism = data.fecha;
+      miembro.placebaptism = data.lugar;
+      await miembro.save({ session });
 
       const [acta] = await ActaBautismoModel.create(
         [{ ...data, persona, miembro: miembro._id, numero, registrado_por: usuarioId }],
@@ -116,15 +108,13 @@ export class BautismoService extends LibroService {
           observacion: `Bautismo N.º ${numero}`,
           acta: acta._id,
         },
-        // Un bautismo antiguo de un miembro ya registrado queda como dato histórico
-        { session, usuarioId, esNuevo, permitirHistorico: true },
+        // Un bautismo anterior al último evento del miembro queda como dato histórico
+        { session, usuarioId, permitirHistorico: true },
       );
       return acta._id;
     });
     const acta = await this.obtener(id);
     await bitacoraCrear(this.nombre, acta);
-    // Si estaba en seguimiento de evangelismo/discipulado, pasa a "integrado"
-    await marcarIntegradoPorBautismo(acta.persona._id, acta.numero, acta.fecha);
     return acta;
   }
 

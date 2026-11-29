@@ -45,7 +45,6 @@ export const PERMISOS = Object.freeze({
 
   personas: { leer: TODOS, escribir: REGISTRO },
   miembros: { leer: TODOS, escribir: REGISTRO },
-  adherentes: { leer: TODOS, escribir: REGISTRO },
   rolLimpieza: { leer: TODOS, escribir: [ADMINISTRADOR, SECRETARIO] },
 
   departamentos: { leer: TODOS, escribir: [ADMINISTRADOR, SECRETARIO] },
@@ -81,11 +80,6 @@ export const PERMISOS = Object.freeze({
   diaconia: { leer: PASTORAL, escribir: PASTORAL, oficios: ["anciano", "diacono"] },
   // Las confidenciales las filtra el servicio (solo pastor, administrador y ancianos)
   oracion: { leer: TODOS, escribir: TODOS },
-  discipulado: {
-    leer: REGISTRO,
-    escribir: REGISTRO,
-    oficios: ["anciano", "evangelista", "misionero", "maestro"],
-  },
 });
 
 /** ¿Alguno de los oficios activos del usuario le da acceso al módulo? */

@@ -11,6 +11,7 @@ import { FondoModel } from "../models/fondo.model.js";
 import { InscripcionModel } from "../models/inscripcion.model.js";
 import { EventoModel } from "../models/evento.model.js";
 
+import { OficialModel, OFICIOS_CONSISTORIO } from "../models/oficial.model.js";
 const POPULATE_INTEGRANTE = [{ path: "member", populate: { path: "person" } }, "role"];
 
 class DepartamentoService extends BaseService {
@@ -38,13 +39,40 @@ class DepartamentoService extends BaseService {
     });
   }
 
+  /** Solo un departamento puede ser el consistorio. */
+  async validarConsistorio(data, id) {
+    if (!data.es_consistorio) return;
+    const otro = await DepartamentoModel.findOne({ es_consistorio: true, ...(id && { _id: { $ne: id } }) }, { description: 1 }).lean();
+    if (otro) throw Boom.conflict(`El consistorio ya es el departamento "${otro.description}"`);
+  }
+
+  async crear(data) {
+    await this.validarConsistorio(data);
+    return super.crear(data);
+  }
+
+  async actualizar(id, data) {
+    await this.validarConsistorio(data, id);
+    return super.actualizar(id, data);
+  }
+
+  /** Requisito para entrar al consistorio: ser pastor o anciano (periodo activo en Oficiales). */
+  async validarIntegranteConsistorio(departamento, member) {
+    if (!departamento.es_consistorio) return;
+    const oficial = await OficialModel.exists({ miembro: member, oficio: { $in: OFICIOS_CONSISTORIO }, estado: "activo" });
+    if (!oficial) {
+      throw Boom.badRequest("Para integrar el consistorio debe ser pastor o anciano (regístralo antes en Oficiales)");
+    }
+  }
+
   async listarIntegrantes(idDepartamento) {
     await this.obtener(idDepartamento);
     return this.integrantes.buscar({ departament: idDepartamento });
   }
 
   async agregarIntegrante(idDepartamento, { member, role }) {
-    await this.obtener(idDepartamento);
+    const departamento = await this.obtener(idDepartamento);
+    await this.validarIntegranteConsistorio(departamento, member);
     if (await MiembroDepartamentoModel.exists({ departament: idDepartamento, member })) {
       throw Boom.conflict("El miembro ya integra este departamento");
     }

@@ -12,7 +12,7 @@ const hoy = () => new Date().toISOString();
 describe("Pastoral", () => {
   let api, t, activo, tk, usuarios, miembros;
   const nuevoMiembro = (name) =>
-    api.esperar(201, "POST", "/miembro", { state: activo._id, person: { name, surname: "Pastoral" } }, t);
+    api.crearMiembro({ name, surname: "Pastoral" }, { state: activo._id }, t);
 
   before(async () => {
     api = await iniciarServidor();
@@ -47,9 +47,6 @@ describe("Pastoral", () => {
         await api.esperar(403, "GET", "/pastoral/visitas", null, tk[r]);
         await api.esperar(403, "GET", "/pastoral/casos", null, tk[r]);
       }
-      await api.esperar(200, "GET", "/pastoral/seguimiento", null, tk.evangelista);
-      await api.esperar(200, "GET", "/pastoral/seguimiento", null, tk.secretario);
-      await api.esperar(403, "GET", "/pastoral/seguimiento", null, tk.lector);
     });
 
     it("el perfil refleja los oficios y los permisos que dan", async () => {
@@ -152,37 +149,6 @@ describe("Pastoral", () => {
     });
   });
 
-  describe("Seguimiento de nuevos", () => {
-    let seg;
-    it("registra el proceso por etapas con sesiones de discipulado", async () => {
-      seg = await api.esperar(201, "POST", "/pastoral/seguimiento", {
-        persona: { name: "Nuevo", surname: "Creyente", phone: "988777666" }, origen: "invitacion",
-        invitado_por: miembros.anciano._id, discipulador: miembros.evangelista._id, fecha_inicio: "2025-01-05",
-      }, tk.evangelista);
-      assert.equal(seg.etapa, "contacto");
-      assert.equal(seg.avances.length, 1);
-      await api.esperar(409, "POST", "/pastoral/seguimiento", { persona: seg.persona._id, fecha_inicio: "2025-01-06" }, tk.evangelista);
-      await api.esperar(409, "POST", "/pastoral/seguimiento", { persona: miembros.anciano.person._id, fecha_inicio: "2025-01-06" }, tk.evangelista);
-
-      const ruta = `/pastoral/seguimiento/${seg._id}/avances`;
-      await api.esperar(400, "POST", ruta, { tipo: "sesion", fecha: "2025-01-12" }, tk.evangelista); // falta tema
-      await api.esperar(201, "POST", ruta, { tipo: "cambio_etapa", etapa: "en_discipulado", fecha: "2025-01-12" }, tk.evangelista);
-      const s = await api.esperar(201, "POST", ruta, { tipo: "sesion", fecha: "2025-01-19", tema: "La gracia de Dios" }, tk.evangelista);
-      assert.equal(s.etapa, "en_discipulado");
-      assert.equal(s.avances.length, 3);
-      await api.esperar(400, "POST", ruta, { tipo: "cambio_etapa", etapa: "en_discipulado", fecha: "2025-01-20" }, tk.evangelista);
-      assert.equal((await api.esperar(200, "GET", "/pastoral/seguimiento?activos=true", null, tk.secretario)).meta.total, 1);
-    });
-
-    it("al bautizarse pasa solo a 'integrado'", async () => {
-      await api.esperar(201, "POST", "/actas/bautismo", { persona: seg.persona._id, fecha: "2025-06-01", oficiante: "Pastor" }, t);
-      const s = await api.esperar(200, "GET", `/pastoral/seguimiento/${seg._id}`, null, tk.evangelista);
-      assert.equal(s.etapa, "integrado");
-      assert.match(s.avances.at(-1).observacion, /Bautizado \(acta N.º 1\)/);
-      assert.equal((await api.esperar(200, "GET", "/pastoral/seguimiento?activos=true", null, tk.secretario)).meta.total, 0);
-    });
-  });
-
   describe("Alertas de inasistencia y tablero", () => {
     let fiel, ausente, nunca;
     before(async () => {
@@ -224,7 +190,6 @@ describe("Pastoral", () => {
       assert.equal(r.visitas_del_mes, 2);
       assert.equal(r.proximas_visitas.length, 1);
       assert.ok(r.casos_abiertos.alta >= 1);
-      assert.equal(r.nuevos_por_etapa.integrado, 1);
       assert.ok(r.alertas_inasistencia >= 2);
       const anc = await api.esperar(200, "GET", "/pastoral/resumen", null, tk.anciano);
       assert.equal(anc.visitas_del_mes, 1); // no cuenta la "solo pastor"

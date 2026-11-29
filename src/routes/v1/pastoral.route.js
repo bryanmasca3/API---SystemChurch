@@ -4,7 +4,6 @@ import {
   visitaController,
   casoController,
   peticionController,
-  seguimientoController,
   alertasController,
   resumenController,
 } from "../../controllers/pastoral.controller.js";
@@ -20,10 +19,6 @@ import {
   createPeticionSchema,
   updatePeticionSchema,
   listarPeticionSchema,
-  createSeguimientoSchema,
-  updateSeguimientoSchema,
-  listarSeguimientoSchema,
-  createAvanceSchema,
   alertasSchema,
 } from "../../schemas/pastoral.schema.js";
 import { idParamSchema } from "../../schemas/common.schema.js";
@@ -34,7 +29,6 @@ import { autorizar, cargarOficios } from "../../middlewares/authMiddleware.js";
  * /pastoral/visitas       visitas pastorales (pastor, administrador, ancianos)
  * /pastoral/casos         necesitados y enfermos (+ ancianos y diáconos)
  * /pastoral/oracion       peticiones de oración (todos; confidenciales: equipo pastoral)
- * /pastoral/seguimiento   nuevos en evangelismo y discipulado
  * /pastoral/alertas       miembros con inasistencia
  * /pastoral/resumen       tablero pastoral
  */
@@ -78,22 +72,5 @@ oracion.use(
   }),
 );
 router.use("/oracion", oracion);
-
-router.use(
-  "/seguimiento",
-  crearCrudRouter({
-    modulo: "discipulado",
-    controller: seguimientoController,
-    schemas: { listar: listarSeguimientoSchema, crear: createSeguimientoSchema, actualizar: updateSeguimientoSchema },
-    extra: (r) =>
-      r.post(
-        "/:id/avances",
-        validarId,
-        autorizar("discipulado", "escribir"),
-        validatorHandler(createAvanceSchema, "body"),
-        seguimientoController.registrarAvance,
-      ),
-  }),
-);
 
 export default router;

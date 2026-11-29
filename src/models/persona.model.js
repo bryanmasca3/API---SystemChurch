@@ -4,6 +4,8 @@ import { MODELOS } from "./nombres.js";
 const { Schema, model } = mongoose;
 const ref = (nombre) => ({ type: Schema.Types.ObjectId, ref: nombre });
 
+export const CONDICIONES = Object.freeze(["persona", "adherente", "miembro"]);
+
 export const GRADOS_INSTRUCCION = Object.freeze([
   "sin_estudios",
   "primaria",
@@ -44,9 +46,25 @@ const personaSchema = new Schema({
   // Habilidades prácticas: música, cocina, carpintería, sonido...
   capacidades: [{ type: String, trim: true }],
   dones: [ref(MODELOS.DON)],
+
+  /**
+   * Vínculo con la iglesia (excluyentes: una persona es solo una de estas):
+   *  - persona:   solo la ficha (por defecto: niños, apoderados, visitantes...).
+   *  - adherente: se congrega; lo decide a mano el pastor o la secretaría.
+   *  - miembro:   automático al crear su registro de miembro (bautismo, traslado...).
+   */
+  condicion: { type: String, enum: CONDICIONES, default: "persona" },
+  // Datos de cuándo y cómo pasó a adherente (se conservan aunque luego sea miembro)
+  adhesion: {
+    fecha: { type: Date },
+    invitado_por: ref(MODELOS.MIEMBRO),
+    observacion: { type: String },
+    registrado_por: ref(MODELOS.USUARIO),
+  },
 });
 
 personaSchema.index({ dones: 1 });
+personaSchema.index({ condicion: 1, surname: 1 });
 
 // Un documento de identidad no puede repetirse (las personas sin DOI no cuentan)
 personaSchema.index(

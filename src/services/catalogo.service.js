@@ -2,7 +2,6 @@ import BaseService from "./base.service.js";
 import {
   GeneroModel,
   EstadoCivilModel,
-  TipoMembresiaModel,
   EstadoModel,
   TipoReunionModel,
   RolMiembroModel,
@@ -30,10 +29,6 @@ export const catalogoServices = {
   "estado-civil": new BaseService(
     EstadoCivilModel,
     opciones("Estado civil", [{ model: PersonaModel, campo: "civilstatus", nombre: "personas" }]),
-  ),
-  "tipo-membresia": new BaseService(
-    TipoMembresiaModel,
-    opciones("Tipo de membresía", [{ model: MiembroModel, campo: "typemembership", nombre: "miembros" }]),
   ),
   estado: new BaseService(
     EstadoModel,

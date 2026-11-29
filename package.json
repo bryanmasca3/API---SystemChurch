@@ -14,6 +14,8 @@
     "cargar:ubigeo": "node src/libs/migraciones/cargar-ubigeo.js",
     "migrar:historial": "node src/libs/migraciones/2026-11-25-historial-membresia.js",
     "cargar:datos": "node src/libs/migraciones/cargar-datos-iniciales.js",
+    "migrar:condicion": "node src/libs/migraciones/2026-11-26-condicion-persona.js",
+    "migrar:consistorio": "node src/libs/migraciones/2026-11-27-consistorio.js",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\""
   },
   "license": "ISC",

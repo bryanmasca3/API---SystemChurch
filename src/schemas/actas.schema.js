@@ -9,13 +9,15 @@ import {
   paginacion,
   parcial,
 } from "./common.schema.js";
-import { createPersonaSchema } from "./persona.schema.js";
 import { MEDIDAS_DISCIPLINA, ESTADOS_DISCIPLINA } from "../models/actas.model.js";
 
-/** Id de persona existente o datos de una persona nueva (como en /miembro). */
-const personaONueva = Joi.alternatives()
-  .conditional(Joi.object(), { then: createPersonaSchema, otherwise: idGen })
-  .meta({ schemaOverride: Joi.alternatives().try(idGen, createPersonaSchema) });
+/**
+ * Las actas regularizan lo que ya está registrado: reciben el id de una persona existente
+ * (registrada antes en /persona o /miembro). Nunca crean personas.
+ */
+const personaExistente = idGen.messages({
+  "string.base": "Debe ser el id de una persona ya registrada: regístrala primero en Personas o Miembros",
+});
 
 const testigos = Joi.array().items(stringStandard).max(10);
 const filtrosLibro = { ...rangoFechas, incluir_anuladas: booleanGen.default(false), ...paginacion };
@@ -29,8 +31,11 @@ const camposBautismoEditables = {
   testigos,
   observacion: textLong.optional().allow(""),
 };
+// Solo miembros: la persona se registra antes como miembro (POST /miembro) y aquí se formaliza
 export const createBautismoSchema = Joi.object({
-  persona: personaONueva.required(),
+  persona: idGen.required().messages({
+    "string.base": "persona debe ser el id de un miembro ya registrado: regístralo primero con POST /miembro",
+  }),
   fecha: dateGen.max("now").required(),
   ...camposBautismoEditables,
   oficiante: stringStandard.required(),
@@ -52,8 +57,8 @@ const camposMatrimonioEditables = {
   observacion: textLong.optional().allow(""),
 };
 export const createMatrimonioSchema = Joi.object({
-  contrayente1: personaONueva.required(),
-  contrayente2: personaONueva.required(),
+  contrayente1: personaExistente.required(),
+  contrayente2: personaExistente.required(),
   fecha: dateGen.max("now").required(),
   ...camposMatrimonioEditables,
   oficiante: stringStandard.required(),
@@ -69,9 +74,9 @@ const camposDedicacionEditables = {
   observacion: textLong.optional().allow(""),
 };
 export const createDedicacionSchema = Joi.object({
-  nino: personaONueva.required(),
+  nino: personaExistente.required(),
   // Padre y/o madre (uno o dos)
-  padres: Joi.array().items(personaONueva).min(1).max(2).required(),
+  padres: Joi.array().items(personaExistente).min(1).max(2).required(),
   fecha: dateGen.max("now").required(),
   ...camposDedicacionEditables,
   oficiante: stringStandard.required(),

@@ -8,7 +8,6 @@ import {
   UbigeoDistritoModel,
 } from "../models/ubigeo.model.js";
 import { MiembroModel } from "../models/miembro.model.js";
-import { AdherenteModel } from "../models/adherente.model.js";
 import { AsistenciaModel } from "../models/asistencia.model.js";
 import { MovimientoInventarioModel } from "../models/movimientoInventario.model.js";
 import { regexBusqueda } from "./filtros.js";
@@ -16,7 +15,7 @@ import { FamiliaModel } from "../models/familia.model.js";
 import { ActaBautismoModel, ActaMatrimonioModel, ActaDedicacionModel } from "../models/actas.model.js";
 import { InscripcionModel } from "../models/inscripcion.model.js";
 import { DonModel } from "../models/catalogo.model.js";
-import { VisitaModel, CasoDiaconiaModel, PeticionOracionModel, SeguimientoModel } from "../models/pastoral.model.js";
+import { VisitaModel, CasoDiaconiaModel, PeticionOracionModel } from "../models/pastoral.model.js";
 
 // Los dos grupos de ubigeo de una persona: lugar de nacimiento y domicilio
 const GRUPOS_UBIGEO = [
@@ -25,13 +24,33 @@ const GRUPOS_UBIGEO = [
 ];
 
 
+/**
+ * Mantiene la condición de la persona sincronizada con su registro de miembro.
+ * Se llama al crear o eliminar un miembro (también desde el acta de bautismo).
+ */
+export async function sincronizarCondicion(personaId, esMiembro, session) {
+  const persona = await PersonaModel.findById(personaId, { condicion: 1, adhesion: 1 }, { session }).lean();
+  if (!persona) return;
+  // Al dejar de ser miembro vuelve a adherente si alguna vez lo fue; si no, a persona
+  const condicion = esMiembro ? "miembro" : persona.adhesion?.fecha ? "adherente" : "persona";
+  if (persona.condicion !== condicion) {
+    await PersonaModel.updateOne({ _id: personaId }, { condicion }, { session });
+  }
+}
+
 class PersonaService extends BaseService {
   constructor() {
     super(PersonaModel, {
       nombre: "Persona",
       orden: { surname: 1, name: 1 },
       paginado: true,
-      populate: ["gender", "civilstatus"],
+      populate: [
+        "gender",
+        "civilstatus",
+        // Adhesión: quién lo invitó (miembro → persona) y qué usuario lo registró
+        { path: "adhesion.invitado_por", select: "person", populate: { path: "person", select: "name surname" } },
+        { path: "adhesion.registrado_por", select: "nombre" },
+      ],
       referencias: [
         { campo: "gender", model: GeneroModel, nombre: "género" },
         { campo: "civilstatus", model: EstadoCivilModel, nombre: "estado civil" },
@@ -44,7 +63,6 @@ class PersonaService extends BaseService {
       ],
       dependencias: [
         { model: MiembroModel, campo: "person", nombre: "un miembro" },
-        { model: AdherenteModel, campo: "person", nombre: "un adherente" },
         { model: AsistenciaModel, campo: "person", nombre: "registros de asistencia" },
         { model: MovimientoInventarioModel, campo: "persona", nombre: "préstamos o donaciones del inventario" },
         { model: FamiliaModel, campo: "integrantes.persona", nombre: "una familia (quítala de la familia primero)" },
@@ -58,14 +76,14 @@ class PersonaService extends BaseService {
         { model: VisitaModel, campo: "persona", nombre: "visitas pastorales" },
         { model: CasoDiaconiaModel, campo: "persona", nombre: "casos de diaconía" },
         { model: PeticionOracionModel, campo: "persona", nombre: "peticiones de oración" },
-        { model: SeguimientoModel, campo: "persona", nombre: "un seguimiento de discipulado" },
       ],
     });
   }
 
-  /** Filtros: nombre/apellido/documento, don, capacidad, profesión y grado de instrucción. */
-  construirFiltro({ buscar, don, capacidad, profesion, grado_instruccion } = {}) {
+  /** Filtros: condición, nombre/apellido/documento, don, capacidad, profesión y grado de instrucción. */
+  construirFiltro({ condicion, buscar, don, capacidad, profesion, grado_instruccion } = {}) {
     return {
+      ...(condicion && { condicion }),
       ...(buscar && {
         $or: [{ name: regexBusqueda(buscar) }, { surname: regexBusqueda(buscar) }, { doi: regexBusqueda(buscar) }],
       }),
@@ -95,6 +113,7 @@ class PersonaService extends BaseService {
     ];
     const [porDon, porCapacidad, porProfesion, porGrado] = await Promise.all([
       PersonaModel.aggregate([
+        { $match: { condicion: "miembro" } },
         ...agrupar("dones"),
         { $lookup: { from: DonModel.collection.name, localField: "_id", foreignField: "_id", as: "d" } },
         { $project: { _id: 0, don: { $first: "$d.description" }, cantidad: 1, personas: 1 } },
@@ -145,14 +164,44 @@ class PersonaService extends BaseService {
 
   async crear(data) {
     await this.validarUbigeo(data);
-    await this.validarDones(data.dones);
     return super.crear(data);
+  }
+
+  /**
+   * Pasa una persona a ADHERENTE (decisión pastoral, a mano). Una persona no puede ser
+   * adherente y miembro a la vez: si ya es miembro, se rechaza.
+   */
+  async hacerAdherente(id, { fecha, invitado_por, observacion }, usuarioId) {
+    const persona = await PersonaModel.findById(id).lean();
+    if (!persona) throw this.noEncontrado();
+    if (persona.condicion === "miembro") throw Boom.conflict("Esta persona ya es miembro");
+    if (persona.condicion === "adherente") throw Boom.conflict("Esta persona ya es adherente");
+    if (invitado_por && !(await MiembroModel.exists({ _id: invitado_por }))) {
+      throw Boom.badRequest("No existe: miembro que la invitó");
+    }
+    await super.actualizar(id, {
+      condicion: "adherente",
+      adhesion: { fecha, invitado_por, observacion, registrado_por: usuarioId },
+    });
+    return this.obtener(id);
+  }
+
+  /** Devuelve a un adherente a "persona" (p. ej. dejó de congregarse). Conserva los datos de adhesión. */
+  async quitarAdherente(id) {
+    const persona = await PersonaModel.findById(id).lean();
+    if (!persona) throw this.noEncontrado();
+    if (persona.condicion !== "adherente") throw Boom.conflict("Esta persona no es adherente");
+    await super.actualizar(id, { condicion: "persona" });
+    return this.obtener(id);
   }
 
   async actualizar(id, data) {
     const actual = await PersonaModel.findById(id).lean();
     if (!actual) throw this.noEncontrado();
     await this.validarUbigeo(data, actual);
+    if (data.dones?.length && actual.condicion !== "miembro") {
+      throw Boom.badRequest("Los dones solo se registran para miembros");
+    }
     await this.validarDones(data.dones);
     return super.actualizar(id, data);
   }

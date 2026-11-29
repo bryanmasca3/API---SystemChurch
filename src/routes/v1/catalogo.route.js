@@ -4,7 +4,7 @@ import { catalogoControllers } from "../../controllers/catalogo.controller.js";
 import { createCatalogoSchema, updateCatalogoSchema } from "../../schemas/catalogo.schema.js";
 
 /**
- * /catalogo/genero, /catalogo/estado-civil, /catalogo/tipo-membresia, /catalogo/estado,
+ * /catalogo/genero, /catalogo/estado-civil, /catalogo/estado,
  * /catalogo/tipo-reunion, /catalogo/rol-miembro, /catalogo/categoria-inventario
  */
 const router = Router();

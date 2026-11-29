@@ -11,7 +11,6 @@ const crearCatalogoSchema = ({ unico = true } = {}) =>
 
 export const GeneroModel = model(MODELOS.GENERO, crearCatalogoSchema());
 export const EstadoCivilModel = model(MODELOS.ESTADO_CIVIL, crearCatalogoSchema());
-export const TipoMembresiaModel = model(MODELOS.TIPO_MEMBRESIA, crearCatalogoSchema());
 export const EstadoModel = model(MODELOS.ESTADO, crearCatalogoSchema());
 // ORDINARIA, EXTRAORDINARIA, SESIÓN DE DIRECTIVA...
 export const TipoReunionModel = model(MODELOS.TIPO_REUNION, crearCatalogoSchema());

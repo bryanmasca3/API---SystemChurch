@@ -12,7 +12,7 @@ describe("Calendario y programa de cultos", () => {
     api = await iniciarServidor();
     t = api.tokenAdmin;
     const estado = await api.esperar(201, "POST", "/catalogo/estado", { description: "ACTIVO" }, t);
-    const nuevo = (name) => api.esperar(201, "POST", "/miembro", { state: estado._id, person: { name, surname: "Calendario" } }, t);
+    const nuevo = (name) => api.crearMiembro({ name, surname: "Calendario" }, { state: estado._id }, t);
     director = await nuevo("Director");
     lectora = await nuevo("Lectora");
     liturgia = await api.esperar(201, "POST", "/departamento", { description: "MINISTERIO DE LITURGIA" }, t);

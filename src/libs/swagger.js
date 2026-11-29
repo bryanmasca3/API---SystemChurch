@@ -6,17 +6,13 @@ import {
   createPersonaSchema,
   updatePersonaSchema,
   listarPersonaSchema,
+  hacerAdherenteSchema,
 } from "../schemas/persona.schema.js";
 import {
   createMiembroSchema,
   updateMiembroSchema,
   listarMiembroSchema,
 } from "../schemas/miembro.schema.js";
-import {
-  createAdherenteSchema,
-  updateAdherenteSchema,
-  listarAdherenteSchema,
-} from "../schemas/adherente.schema.js";
 import {
   createRolLimpiezaSchema,
   updateRolLimpiezaSchema,
@@ -117,10 +113,6 @@ import {
   createPeticionSchema,
   updatePeticionSchema,
   listarPeticionSchema,
-  createSeguimientoSchema,
-  updateSeguimientoSchema,
-  listarSeguimientoSchema,
-  createAvanceSchema,
   alertasSchema,
 } from "../schemas/pastoral.schema.js";
 import {
@@ -270,7 +262,6 @@ const crud = ({ ruta, tag, nombre, modulo, schemas, paginado = false }) => {
 const catalogos = {
   genero: "Géneros",
   "estado-civil": "Estados civiles",
-  "tipo-membresia": "Tipos de membresía",
   estado: "Estados de miembro",
   "tipo-reunion": "Tipos de reunión",
   "rol-miembro": "Roles de miembro",
@@ -309,18 +300,6 @@ const recursos = [
     nombre: "miembros",
     paginado: true,
     schemas: { listar: listarMiembroSchema, crear: createMiembroSchema, actualizar: updateMiembroSchema },
-  },
-  {
-    ruta: "/adherente",
-    tag: "Adherentes",
-    modulo: "adherentes",
-    nombre: "adherentes",
-    paginado: true,
-    schemas: {
-      listar: listarAdherenteSchema,
-      crear: createAdherenteSchema,
-      actualizar: updateAdherenteSchema,
-    },
   },
   {
     ruta: "/rol-limpieza",
@@ -614,8 +593,9 @@ const pathsEclesiastico = {
     modulo: "actas",
     schemas: { listar: listarBautismoSchema, crear: createBautismoSchema, actualizar: updateBautismoSchema },
     descripcionCrear:
-      "Solo adultos. `persona` es un id o los datos de una persona nueva. Si no es miembro, se crea como " +
-      "miembro ACTIVO y su historial registra la admisión por bautismo.",
+      "Solo adultos y solo miembros: `persona` es el id de una persona ya registrada como miembro " +
+      "(POST /miembro); si no lo es, devuelve 400. Guarda la fecha y el lugar en el miembro y su historial " +
+      "registra la admisión por bautismo.",
   }),
   ...libro({
     ruta: "/actas/matrimonio",
@@ -721,10 +701,13 @@ const pathsEclesiastico = {
       responses: { 200: ok(), ...errEscritura, 404: ref("NoEncontrado") },
     },
   },
-  "/oficial/consistorio": {
+  "/oficial/composicion": {
     get: {
       tags: ["Oficiales"],
-      summary: `Composición actual: consistorio, ancianos, diáconos y pastores${roles("oficiales", "leer")}`,
+      summary: `Composición eclesial: consistorio, oficiales en funciones, oficios por miembro y departamentos${roles("oficiales", "leer")}`,
+      description:
+        "El consistorio son los integrantes del departamento marcado `es_consistorio`: se renuevan a mano, como en " +
+        "cualquier departamento, y al agregarlos deben ser pastor o anciano. Un miembro puede tener varios oficios a la vez.",
       responses: { 200: ok(), ...errLectura },
     },
   },
@@ -887,14 +870,6 @@ recursos.push(
     paginado: true,
     schemas: { listar: listarPeticionSchema, crear: createPeticionSchema, actualizar: updatePeticionSchema },
   },
-  {
-    ruta: "/pastoral/seguimiento",
-    tag: "Pastoral",
-    nombre: "seguimientos de nuevos (evangelismo y discipulado)",
-    modulo: "discipulado",
-    paginado: true,
-    schemas: { listar: listarSeguimientoSchema, crear: createSeguimientoSchema, actualizar: updateSeguimientoSchema },
-  },
 );
 
 const pathsPastoral = {
@@ -916,18 +891,6 @@ const pathsPastoral = {
       tags: ["Pastoral"],
       summary: `Quitar ayuda${roles("diaconia", "escribir")}`,
       responses: { 200: ok(), ...errEscritura, 404: ref("NoEncontrado") },
-    },
-  },
-  "/pastoral/seguimiento/{id}/avances": {
-    parameters: [pathParam("id")],
-    post: {
-      tags: ["Pastoral"],
-      summary: `Registrar sesión de discipulado, nota o cambio de etapa${roles("discipulado", "escribir")}`,
-      description:
-        "Etapas: contacto → visitante → en_discipulado → preparacion_bautismo → integrado (o sin_seguimiento). " +
-        "Al registrar su acta de bautismo, la persona pasa sola a 'integrado'.",
-      requestBody: body(createAvanceSchema),
-      responses: { 201: ok(), ...errEscritura, 404: ref("NoEncontrado") },
     },
   },
   "/pastoral/alertas": {
@@ -964,6 +927,27 @@ recursos.push({
     actualizar: updateEventoCalendarioSchema,
   },
 });
+
+const pathsPersona = {
+  "/persona/{id}/adherente": {
+    parameters: [pathParam("id", "Id de la persona")],
+    post: {
+      tags: ["Personas"],
+      summary: `Pasar a adherente${roles("personas", "escribir")}`,
+      description:
+        "Toda persona empieza con condición `persona`. Pasar a `adherente` es una decisión pastoral. " +
+        "Una persona no puede ser adherente y miembro a la vez: si ya es miembro, devuelve 409. " +
+        "Al convertirse en miembro (bautismo o POST /miembro) pasa sola a `miembro`.",
+      requestBody: body(hacerAdherenteSchema),
+      responses: { 200: ok(), ...errEscritura, 404: ref("NoEncontrado"), 409: ref("Conflicto") },
+    },
+    delete: {
+      tags: ["Personas"],
+      summary: `Quitar condición de adherente (vuelve a persona)${roles("personas", "escribir")}`,
+      responses: { 200: ok(), ...errEscritura, 404: ref("NoEncontrado"), 409: ref("Conflicto") },
+    },
+  },
+};
 
 const pathsCalendario = {
   "/calendario": {
@@ -1013,6 +997,7 @@ const pathsCalendario = {
 
 // ---------- Rutas fuera del CRUD estándar ----------
 const pathsExtra = {
+  ...pathsPersona,
   ...pathsCalendario,
   ...pathsFinanzas,
   ...pathsEclesiastico,
@@ -1257,7 +1242,6 @@ export const swaggerSpec = {
     "Ubigeo",
     "Personas",
     "Miembros",
-    "Adherentes",
     "Rol de limpieza",
     "Departamentos",
     "Servicios",

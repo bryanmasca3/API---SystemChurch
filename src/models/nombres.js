@@ -12,6 +12,7 @@ export const MODELOS = Object.freeze({
   // Catálogos
   GENERO: "util_gender",
   ESTADO_CIVIL: "util_civilstatus",
+  // Ya no se usa: la forma de ingreso sale del historial de membresía
   TIPO_MEMBRESIA: "util_typemembership",
   ESTADO: "util_state",
   TIPO_REUNION: "util_typemeeting",
@@ -20,6 +21,7 @@ export const MODELOS = Object.freeze({
   // Personas
   PERSONA: "per_person",
   MIEMBRO: "per_member",
+  // Ya no se usa: los adherentes son personas con condicion "adherente" (ver migración 2026-11-26)
   ADHERENTE: "per_aderent",
   ROL_LIMPIEZA: "per_cleanrole",
 
@@ -69,7 +71,6 @@ export const MODELOS = Object.freeze({
   VISITA: "pas_visita",
   CASO_DIACONIA: "pas_caso",
   PETICION_ORACION: "pas_peticion",
-  SEGUIMIENTO: "pas_seguimiento",
 
   // Calendario
   EVENTO: "cal_evento",
@@ -102,6 +103,5 @@ export const COLECCIONES = Object.freeze({
   [MODELOS.VISITA]: "pas_visitas",
   [MODELOS.CASO_DIACONIA]: "pas_casos",
   [MODELOS.PETICION_ORACION]: "pas_peticiones",
-  [MODELOS.SEGUIMIENTO]: "pas_seguimientos",
   [MODELOS.EVENTO]: "cal_eventos",
 });

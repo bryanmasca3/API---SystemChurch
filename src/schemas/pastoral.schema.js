@@ -9,8 +9,6 @@ import {
   ESTADOS_CASO,
   TIPOS_AYUDA,
   ESTADOS_PETICION,
-  ETAPAS_SEGUIMIENTO,
-  ORIGENES,
 } from "../models/pastoral.model.js";
 
 const personaONueva = Joi.alternatives()
@@ -103,41 +101,6 @@ export const listarPeticionSchema = Joi.object({
   persona: idGen.optional(),
   confidencial: booleanGen.optional(),
   ...paginacion,
-});
-
-// --- Seguimiento de nuevos ---
-export const createSeguimientoSchema = Joi.object({
-  persona: personaONueva.required(),
-  etapa: Joi.string().valid(...ETAPAS_SEGUIMIENTO.filter((e) => e !== "integrado")).optional(),
-  origen: Joi.string().valid(...ORIGENES).optional(),
-  fecha_inicio: dateGen.max("now").required(),
-  invitado_por: idGen.optional(),
-  discipulador: idGen.optional(),
-  observacion: textLong.optional().allow(""),
-});
-export const updateSeguimientoSchema = parcial(
-  Joi.object({
-    origen: Joi.string().valid(...ORIGENES),
-    invitado_por: idGen.allow(null),
-    discipulador: idGen.allow(null),
-    observacion: textLong.allow(""),
-  }),
-);
-export const listarSeguimientoSchema = Joi.object({
-  etapa: Joi.string().valid(...ETAPAS_SEGUIMIENTO).optional(),
-  // true = excluye integrados y sin seguimiento
-  activos: booleanGen.optional(),
-  discipulador: idGen.optional(),
-  ...paginacion,
-});
-export const createAvanceSchema = Joi.object({
-  tipo: Joi.string().valid("sesion", "cambio_etapa", "nota").required(),
-  fecha: dateGen.max("now").required(),
-  etapa: Joi.string()
-    .valid(...ETAPAS_SEGUIMIENTO)
-    .when("tipo", { is: "cambio_etapa", then: Joi.required(), otherwise: Joi.forbidden() }),
-  tema: stringStandard.when("tipo", { is: "sesion", then: Joi.required(), otherwise: Joi.optional().allow("") }),
-  observacion: textLong.optional().allow(""),
 });
 
 // --- Alertas ---

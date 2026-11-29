@@ -3,10 +3,13 @@ import { MODELOS, COLECCIONES } from "./nombres.js";
 
 const { Schema, model } = mongoose;
 
-// Oficios de gobierno (pueden integrar el consistorio) y otros ministerios de servicio
+// Oficios de gobierno y otros ministerios de servicio. Un miembro puede tener varios a la vez
+// (anciano y maestro, por ejemplo): un periodo por oficio.
 export const OFICIOS_GOBIERNO = Object.freeze(["pastor", "anciano", "diacono"]);
 export const OFICIOS_SERVICIO = Object.freeze(["misionero", "predicador", "evangelista", "maestro"]);
 export const OFICIOS = Object.freeze([...OFICIOS_GOBIERNO, ...OFICIOS_SERVICIO]);
+// Solo pastores y ancianos en funciones integran el consistorio (departamento marcado como consistorio)
+export const OFICIOS_CONSISTORIO = Object.freeze(["pastor", "anciano"]);
 // Solo ancianos: ordenado o a prueba
 export const CONDICIONES_ANCIANO = Object.freeze(["ordenado", "a_prueba"]);
 export const ESTADOS_OFICIAL = Object.freeze(["activo", "cesado", "emerito", "renuncio"]);
@@ -24,8 +27,6 @@ const oficialSchema = new Schema(
     fecha_inicio: { type: Date, required: true },
     // Opcional: los periodos pueden ser fijos o indefinidos
     fecha_fin: { type: Date },
-    // Ancianos (ordenados o a prueba) y diáconos pueden integrar o no el consistorio
-    integra_consistorio: { type: Boolean, default: false },
     estado: { type: String, enum: ESTADOS_OFICIAL, default: "activo" },
     acta_consistorio: { type: String, trim: true },
     observacion: { type: String },

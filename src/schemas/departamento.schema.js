@@ -4,6 +4,8 @@ import { createPersonaSchema } from "./persona.schema.js";
 
 export const createDepartamentoSchema = Joi.object({
   description: stringStandard.required(),
+  // Marca el departamento que es el consistorio (solo uno)
+  es_consistorio: booleanGen.optional(),
 });
 
 export const updateDepartamentoSchema = parcial(createDepartamentoSchema);

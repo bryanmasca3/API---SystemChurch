@@ -2,7 +2,6 @@ import {
   VisitaService,
   CasoService,
   PeticionService,
-  SeguimientoService,
   alertasInasistencia,
   resumenPastoral,
 } from "../services/pastoral.service.js";
@@ -20,7 +19,6 @@ const crudConUsuario = (service) => ({
 });
 
 const casoService = new CasoService();
-const seguimientoService = new SeguimientoService();
 
 export const visitaController = crudConUsuario(new VisitaService());
 export const peticionController = crudConUsuario(new PeticionService());
@@ -36,18 +34,6 @@ export const casoController = {
   agregarAyuda: async (req, res) =>
     res.status(201).json(await casoService.agregarAyuda(req.params.id, req.body, req.user)),
   quitarAyuda: async (req, res) => res.json(await casoService.quitarAyuda(req.params.id, req.params.ayudaId)),
-};
-
-export const seguimientoController = {
-  ...crudConUsuario(seguimientoService),
-  obtener: async (req, res) => res.json(await seguimientoService.obtener(req.params.id)),
-  actualizar: async (req, res) => res.json(await seguimientoService.actualizar(req.params.id, req.body)),
-  eliminar: async (req, res) => {
-    await seguimientoService.eliminar(req.params.id);
-    res.status(204).end();
-  },
-  registrarAvance: async (req, res) =>
-    res.status(201).json(await seguimientoService.registrarAvance(req.params.id, req.body, req.user)),
 };
 
 export const alertasController = async (req, res) => res.json(await alertasInasistencia(req.query));

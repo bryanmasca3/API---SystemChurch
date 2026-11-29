@@ -5,5 +5,5 @@ const oficialService = new OficialService();
 
 export default {
   ...crearCrudController(oficialService),
-  consistorio: async (req, res) => res.json(await oficialService.consistorio()),
+  composicion: async (req, res) => res.json(await oficialService.composicion()),
 };

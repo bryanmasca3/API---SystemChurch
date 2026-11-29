@@ -8,7 +8,6 @@ import {
   paginacion,
   rangoFechas,
 } from "./common.schema.js";
-import { createPersonaSchema } from "./persona.schema.js";
 import { TIPOS_EVENTO_MANUAL, EVENTOS_CON_IGLESIA } from "../models/eventoMembresia.model.js";
 import { PERIODO_REGEX } from "../libs/fechas.js";
 
@@ -25,7 +24,6 @@ const camposControlados = {
 const camposMiembro = {
   dateconvert: dateGen.optional(),
   placeconvert: stringStandard.optional().allow(""),
-  typemembership: idGen.optional(),
   testimony: textLong.optional().allow(""),
 };
 
@@ -40,13 +38,14 @@ const datosEvento = {
   observacion: textLong.optional().allow(""),
 };
 
-// Cómo ingresó un miembro que no llega por bautismo (el bautismo crea al miembro solo)
+// Cómo ingresó (traslado o reafirmación). Si ingresa por bautismo, se registra con estado inicial
+// y luego su acta de bautismo, que añade la admisión por bautismo al historial.
 const ingresoSchema = Joi.object({
   tipo: Joi.string().valid("traslado_recibido", "reafirmacion_fe").required(),
   ...datosEvento,
 });
 
-// person: id de una persona existente o los datos de una persona nueva
+// person: id de una persona ya registrada (persona o adherente). La ficha se crea antes en /persona.
 export const createMiembroSchema = Joi.object({
   ...camposMiembro,
   datebaptism: camposControlados.datebaptism,
@@ -54,12 +53,9 @@ export const createMiembroSchema = Joi.object({
   ingreso: ingresoSchema.optional(),
   // Sin `ingreso` hay que indicar el estado inicial
   state: idGen.when("ingreso", { is: Joi.exist(), then: Joi.forbidden(), otherwise: Joi.required() }),
-  // Se usa conditional (no try): try() + stripUnknown vacía el objeto anidado
-  person: Joi.alternatives()
-    .conditional(Joi.object(), { then: createPersonaSchema, otherwise: idGen })
-    .required()
-    // Solo para Swagger: joi-to-swagger no soporta conditional
-    .meta({ schemaOverride: Joi.alternatives().try(idGen, createPersonaSchema) }),
+  person: idGen.required().messages({
+    "string.base": "person debe ser el id de una persona ya registrada: créala primero con POST /persona",
+  }),
 });
 
 // Los datos personales se editan en /persona/:id

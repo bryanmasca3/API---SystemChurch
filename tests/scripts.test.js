@@ -116,6 +116,58 @@ describe("Scripts de datos", () => {
     assert.match(await correr(script, "--aplicar"), /0 registro\(s\) creados/);
   });
 
+  it("condición de las personas: miembro, adherente antiguo y persona; idempotente", async () => {
+    const pMiembro = new ObjectId(), pAdh = new ObjectId(), pSola = new ObjectId(), invita = new ObjectId();
+    await db.collection("per_people").insertMany([
+      { _id: pMiembro, name: "M", surname: "1" },
+      { _id: pAdh, name: "A", surname: "2" },
+      { _id: pSola, name: "S", surname: "3" },
+    ]);
+    await db.collection("per_members").insertOne({ person: pMiembro, state: new ObjectId() });
+    await db.collection("per_aderents").insertMany([
+      { code: "ADH-7", person: pAdh, relation: invita, observacion: "Invitada por su vecina", createdAt: new Date("2024-02-01") },
+      { code: "ADH-8" }, // sin persona: no se puede migrar
+    ]);
+    const script = "2026-11-26-condicion-persona.js";
+    const sim = await correr(script);
+    assert.match(sim, /Revisar a mano.*ADH-8/);
+    assert.equal((await db.collection("per_people").findOne({ _id: pAdh })).condicion, undefined);
+
+    await correr(script, "--aplicar");
+    const [m, a, s] = await Promise.all([pMiembro, pAdh, pSola].map((_id) => db.collection("per_people").findOne({ _id })));
+    assert.equal(m.condicion, "miembro");
+    assert.equal(a.condicion, "adherente");
+    assert.ok(a.adhesion.invitado_por.equals(invita));
+    assert.equal(a.adhesion.fecha.toISOString(), "2024-02-01T00:00:00.000Z");
+    assert.match(a.adhesion.observacion, /Código anterior: ADH-7 · Invitada por su vecina/);
+    assert.equal(s.condicion, "persona");
+    assert.match(await correr(script, "--aplicar"), /0 persona\(s\) actualizadas/);
+  });
+
+  it("consistorio: marca el departamento, pasa pastores y ancianos y quita integra_consistorio", async () => {
+    const dep = new ObjectId(), pastor = new ObjectId(), anciano = new ObjectId(), diacono = new ObjectId();
+    await db.collection("dep_departaments").insertOne({ _id: dep, description: "CONSISTORIO" });
+    await db.collection("ecl_oficiales").insertMany([
+      { miembro: pastor, oficio: "pastor", estado: "activo", integra_consistorio: true, fecha_inicio: new Date("2020-01-01") },
+      { miembro: anciano, oficio: "anciano", condicion: "ordenado", estado: "activo", integra_consistorio: true, fecha_inicio: new Date("2020-01-01") },
+      { miembro: diacono, oficio: "diacono", estado: "activo", integra_consistorio: true, fecha_inicio: new Date("2020-01-01") },
+    ]);
+    const script = "2026-11-27-consistorio.js";
+    const simulado = await correr(script);
+    assert.match(simulado, /a agregar como integrantes: 2/);
+    assert.match(simulado, /Revisar a mano.*diacono/);
+    assert.equal(await db.collection("met_memberdepartaments").countDocuments({ departament: dep }), 0);
+
+    await correr(script, "--aplicar");
+    assert.equal((await db.collection("dep_departaments").findOne({ _id: dep })).es_consistorio, true);
+    const integrantes = await db.collection("met_memberdepartaments").find({ departament: dep }).toArray();
+    assert.deepEqual(integrantes.map((i) => String(i.member)).sort(), [String(pastor), String(anciano)].sort());
+    assert.equal(await db.collection("ecl_oficiales").countDocuments({ integra_consistorio: { $exists: true } }), 0);
+    // Idempotente
+    assert.match(await correr(script, "--aplicar"), /a agregar como integrantes: 0/);
+    assert.equal(await db.collection("met_memberdepartaments").countDocuments({ departament: dep }), 2);
+  });
+
   it("carga de ubigeo: completa, coherente e idempotente", async () => {
     assert.match(await correr("cargar-ubigeo.js"), /Simulación/);
     assert.equal(await db.collection("util_departaments").countDocuments(), 0);

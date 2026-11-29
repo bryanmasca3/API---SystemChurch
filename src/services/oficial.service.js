@@ -1,7 +1,9 @@
 import Boom from "@hapi/boom";
 import BaseService from "./base.service.js";
-import { OficialModel, OFICIOS_SERVICIO } from "../models/oficial.model.js";
+import { OficialModel, OFICIOS } from "../models/oficial.model.js";
 import { MiembroModel } from "../models/miembro.model.js";
+import { DepartamentoModel } from "../models/departamento.model.js";
+import { MiembroDepartamentoModel } from "../models/miembroDepartamento.model.js";
 
 const POPULATE = [
   {
@@ -10,7 +12,13 @@ const POPULATE = [
     populate: [{ path: "person", select: "name surname phone" }, { path: "state", select: "description" }],
   },
 ];
-const ORDEN_OFICIO = { pastor: 0, anciano: 1, diacono: 2, misionero: 3, predicador: 4, evangelista: 5, maestro: 6 };
+const ORDEN_OFICIO = Object.fromEntries(OFICIOS.map((o, i) => [o, i]));
+// Orden de los cargos en una directiva (los demás van después, por nombre)
+const CARGOS = ["PRESIDENTE", "MODERADOR", "VICEPRESIDENTE", "SECRETARIO", "TESORERO"];
+const rangoCargo = (cargo = "") => {
+  const i = CARGOS.findIndex((c) => String(cargo).toUpperCase().startsWith(c));
+  return i === -1 ? CARGOS.length : i;
+};
 
 class OficialService extends BaseService {
   constructor() {
@@ -22,12 +30,11 @@ class OficialService extends BaseService {
     });
   }
 
-  construirFiltro({ oficio, estado, condicion, consistorio, miembro } = {}) {
+  construirFiltro({ oficio, estado, condicion, miembro } = {}) {
     return {
       ...(oficio && { oficio }),
       ...(estado && { estado }),
       ...(condicion && { condicion }),
-      ...(consistorio !== undefined && { integra_consistorio: consistorio }),
       ...(miembro && { miembro }),
     };
   }
@@ -54,9 +61,6 @@ class OficialService extends BaseService {
     if (!actual) throw this.noEncontrado();
     const oficio = data.oficio ?? actual.oficio;
     const condicion = "condicion" in data ? data.condicion : actual.condicion;
-    if (OFICIOS_SERVICIO.includes(oficio) && (data.integra_consistorio ?? actual.integra_consistorio)) {
-      throw Boom.badRequest("Solo pastores, ancianos y diáconos integran el consistorio");
-    }
     if (oficio === "anciano" && !condicion) throw Boom.badRequest("Un anciano debe ser ordenado o a prueba");
     if (oficio !== "anciano" && condicion) throw Boom.badRequest("La condición solo aplica a ancianos");
     const estado = data.estado ?? actual.estado;
@@ -74,20 +78,83 @@ class OficialService extends BaseService {
     return super.actualizar(id, data);
   }
 
-  /** Composición actual del consistorio y la junta de oficiales en funciones. */
-  async consistorio() {
-    const activos = await this.buscar({ estado: "activo" });
-    const orden = (a, b) =>
-      ORDEN_OFICIO[a.oficio] - ORDEN_OFICIO[b.oficio] ||
-      `${a.miembro?.person?.surname}`.localeCompare(`${b.miembro?.person?.surname}`, "es");
-    const consistorio = activos.filter((o) => o.integra_consistorio).sort(orden);
+  /**
+   * Composición eclesial: el consistorio (integrantes del departamento marcado como consistorio,
+   * con su cargo), los oficiales en funciones, los oficios de cada miembro (puede tener varios)
+   * y la directiva de cada departamento.
+   */
+  async composicion() {
+    const [activos, departamentos, integrantes] = await Promise.all([
+      this.buscar({ estado: "activo" }),
+      DepartamentoModel.find({}, { description: 1, es_consistorio: 1 }).sort({ description: 1 }).lean(),
+      MiembroDepartamentoModel.find()
+        .populate({ path: "member", select: "person", populate: { path: "person", select: "name surname" } })
+        .populate("role", "description")
+        .lean(),
+    ]);
+
+    const nombre = (m) => (m?.person ? `${m.person.surname}, ${m.person.name}` : "(sin persona)");
+    const porOficio = (a, b) => ORDEN_OFICIO[a] - ORDEN_OFICIO[b];
+    // Oficios en funciones de cada miembro
+    const oficiosDe = new Map();
+    for (const o of activos) {
+      const k = String(o.miembro?._id);
+      oficiosDe.set(k, [...(oficiosDe.get(k) ?? []), o.oficio].sort(porOficio));
+    }
+    const fila = (i) => ({
+      miembro: i.member?._id ?? null,
+      nombre: nombre(i.member),
+      cargo: i.role?.description ?? null,
+      oficios: oficiosDe.get(String(i.member?._id)) ?? [],
+    });
+    const ordenFila = (a, b) => rangoCargo(a.cargo) - rangoCargo(b.cargo) || a.nombre.localeCompare(b.nombre, "es");
+    const deDepartamento = (d) => integrantes.filter((i) => String(i.departament) === String(d._id)).map(fila).sort(ordenFila);
+
+    // El consistorio se renueva a mano, como cualquier departamento (el requisito se valida al agregar)
+    const depConsistorio = departamentos.find((d) => d.es_consistorio) ?? null;
+    const consistorio = depConsistorio ? deDepartamento(depConsistorio) : [];
+
+    const oficiales = activos
+      .map((o) => ({
+        miembro: o.miembro?._id ?? null,
+        nombre: nombre(o.miembro),
+        oficio: o.oficio,
+        condicion: o.condicion ?? null,
+        fecha_ordenacion: o.fecha_ordenacion ?? null,
+        fecha_inicio: o.fecha_inicio,
+        fecha_fin: o.fecha_fin ?? null,
+      }))
+      .sort((a, b) => porOficio(a.oficio, b.oficio) || a.nombre.localeCompare(b.nombre, "es"));
+
+    // Cada miembro con oficio, una sola vez, con todos sus oficios y los departamentos donde sirve
+    const cargosDe = new Map();
+    for (const d of departamentos) {
+      for (const f of deDepartamento(d)) {
+        const k = String(f.miembro);
+        cargosDe.set(k, [...(cargosDe.get(k) ?? []), f.cargo ? `${d.description} (${f.cargo})` : d.description]);
+      }
+    }
+    const vistos = new Set();
+    const porMiembro = [];
+    for (const o of oficiales) {
+      const k = String(o.miembro);
+      if (vistos.has(k)) continue;
+      vistos.add(k);
+      porMiembro.push({ miembro: o.miembro, nombre: o.nombre, oficios: oficiosDe.get(k) ?? [], departamentos: cargosDe.get(k) ?? [] });
+    }
+    porMiembro.sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+
     return {
-      consistorio,
-      ancianos: activos.filter((o) => o.oficio === "anciano").sort(orden),
-      diaconos: activos.filter((o) => o.oficio === "diacono").sort(orden),
-      pastores: activos.filter((o) => o.oficio === "pastor").sort(orden),
-      // Misioneros, predicadores, evangelistas y maestros (cartilla: Educación Teológica / Evangelismo)
-      servicio: activos.filter((o) => OFICIOS_SERVICIO.includes(o.oficio)).sort(orden),
+      fecha: new Date(),
+      consistorio: {
+        departamento: depConsistorio?.description ?? null,
+        integrantes: consistorio,
+      },
+      oficiales,
+      por_miembro: porMiembro,
+      departamentos: departamentos
+        .filter((d) => !d.es_consistorio)
+        .map((d) => ({ _id: d._id, departamento: d.description, integrantes: deDepartamento(d) })),
     };
   }
 }
